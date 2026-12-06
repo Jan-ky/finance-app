@@ -41,7 +41,7 @@ const NOT_PAYMENT = /(акци|скидк|%|рассрочк|кредит|роз
 // «₸330,00», «330.00 KZT», «1 250,5 ₸» → 330 / 1250.5
 function toNumber(raw: unknown): number | null {
   if (typeof raw === 'number') return raw > 0 ? raw : null;
-  const s = String(raw ?? '').replace(/[\s  ]/g, '').match(/\d[\d.,]*/)?.[0];
+  const s = String(raw ?? '').replace(/[\s]/g, '').match(/\d[\d.,]*/)?.[0];
   if (!s) return null;
   const m = s.match(/^(.*?)[.,](\d{1,2})$/);
   const n = m ? Number(`${m[1].replace(/[.,]/g, '')}.${m[2]}`) : Number(s.replace(/[.,]/g, ''));
