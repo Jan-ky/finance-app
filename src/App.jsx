@@ -11,6 +11,7 @@ import { page } from './motion.jsx';
 import Auth, { NewPassword } from './components/Auth.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import Topbar from './components/Topbar.jsx';
+import TabBar from './components/TabBar.jsx';
 import { Confirm, Toast } from './components/ui.jsx';
 import { TxModal, TaskModal, EventModal } from './components/forms.jsx';
 import { SmartModal } from './components/SmartEntry.jsx';
@@ -168,6 +169,7 @@ function Shell({ user }) {
           </main>
         </div>
       </div>
+      <TabBar route={route} badges={badges} onAdd={() => setSmart(true)} />
 
       <TxModal row={tx} onClose={() => setTx(null)} save={db.save} categories={categories} transactions={db.transactions} updateMany={db.updateMany} onDelete={(r) => askDelete('transactions', r)} />
       <SmartModal open={smart} onClose={() => setSmart(false)} ctx={ctx} categories={categories} />
@@ -190,7 +192,7 @@ function NetLine({ db }) {
   const n = db.pending;
   const waiting = n ? ` Ждут отправки: ${n}.` : '';
   let text = '';
-  if (!db.online) text = `Нет интернета. Записи сохраняются на этом устройстве и отправятся сами, когда связь вернётся.${waiting}`;
+  if (!db.online) text = `Нет интернета — записи сохранятся здесь и отправятся сами.${waiting}`;
   else if (n) text = `Отправляю записи, сделанные без интернета: ${n}…`;
   else if (db.synced) text = 'Записи, сделанные без интернета, отправлены.';
   return <p className={`net${text ? '' : ' off'}`} role="status">{text}</p>;

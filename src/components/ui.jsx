@@ -10,7 +10,8 @@ export function Modal({ open, onClose, title, wide, children }) {
     if (open && !d.open) {
       d.showModal();
       // showModal focuses the close button; the first field is where typing should start.
-      d.querySelector('.dlg-in input:not([type=hidden]):not(:disabled), .dlg-in textarea')?.focus();
+      // Not on a touch screen: there the keyboard would jump up and hide half the form.
+      if (window.matchMedia('(pointer: fine)').matches) d.querySelector('.dlg-in input:not([type=hidden]):not(:disabled), .dlg-in textarea')?.focus();
     }
     if (!open && d.open) d.close();
   }, [open]);

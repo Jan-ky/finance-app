@@ -134,7 +134,7 @@ function SmartForm({ ctx, categories, onClose }) {
     <form onSubmit={submit} noValidate>
       <Field id="sm-text" label="Скажите или вставьте сообщение банка" hint={micNote || undefined}>
         <textarea
-          id="sm-text" rows={3} maxLength={1000} autoFocus value={text}
+          id="sm-text" rows={3} maxLength={1000} value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={'Например: «расход на кофе 5000 тг»\nили «Покупка: 330 ₸ IP ASANOV A.A. Доступно: 673,33 ₸»'}
         />
