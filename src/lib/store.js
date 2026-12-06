@@ -79,6 +79,7 @@ function applyOps(data, ops) {
     const rows = out[o.table];
     if (o.op === 'insert') out[o.table] = rows.some((r) => r.id === o.row.id) ? rows : [...rows, clean(o.table, o.row)];
     if (o.op === 'update') out[o.table] = rows.map((r) => (r.id === o.id ? clean(o.table, { ...r, ...o.fields }) : r));
+    if (o.op === 'updateMany') out[o.table] = rows.map((r) => (o.ids.includes(r.id) ? clean(o.table, { ...r, ...o.fields }) : r));
     if (o.op === 'delete') out[o.table] = rows.filter((r) => r.id !== o.id);
   }
   return out;
@@ -122,6 +123,7 @@ export function useData(user) {
         let res;
         if (o.op === 'insert') res = await supabase.from(o.table).insert(o.row);
         if (o.op === 'update') res = await supabase.from(o.table).update(o.fields).eq('id', o.id);
+        if (o.op === 'updateMany') res = await supabase.from(o.table).update(o.fields).in('id', o.ids);
         if (o.op === 'delete') res = await supabase.from(o.table).delete().eq('id', o.id);
         const err = res?.error;
         if (err && isNetwork(err)) { setOnline(false); break; }
@@ -281,9 +283,14 @@ export function useData(user) {
   }, []);
 
   // The same change to several rows (one category for all of a seller's operations). Returns how many changed, or 0.
+  // Without internet it is queued like a single edit and sent, in order, when the connection is back.
   const updateMany = useCallback(async (table, ids, patch) => {
-    const { error: err } = await supabase.from(table).update(patch).in('id', ids);
-    if (err) { setError(explain(err)); return 0; }
+    const later = () => queue((q) => [...q, { op: 'updateMany', table, ids, fields: patch }]);
+    if (!navigator.onLine || outbox.current.length) later();
+    else {
+      const { error: err } = await supabase.from(table).update(patch).in('id', ids);
+      if (err && isNetwork(err)) { setOnline(false); later(); } else if (err) { setError(explain(err)); return 0; }
+    }
     const hit = new Set(ids);
     setData((d) => ({ ...d, [table]: d[table].map((r) => (hit.has(r.id) ? { ...r, ...patch } : r)) }));
     return ids.length;
