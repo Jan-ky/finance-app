@@ -12,7 +12,9 @@
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{background:var(--bg)}
-body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.5 var(--f);overflow-x:clip;background:radial-gradient(40% 50% at 8% 10%,light-dark(#4d7bff,#1a2c7a) 0,transparent 70%),radial-gradient(36% 46% at 92% 6%,light-dark(#3a63f0,#14246a) 0,transparent 70%),radial-gradient(50% 44% at 70% 92%,light-dark(#122a8c,#0b1650) 0,transparent 72%),radial-gradient(44% 50% at 16% 94%,light-dark(#0f2272,#081040) 0,transparent 72%),linear-gradient(160deg,light-dark(#2a4fe0,#0a1338),light-dark(#0e1d63,#04081c));background-attachment:fixed}
+body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.5 var(--f);overflow-x:clip}
+/* The blue field sits on its own fixed layer: drawn once, not repainted on every scroll (background-attachment:fixed did that). */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(40% 50% at 8% 10%,light-dark(#4d7bff,#1a2c7a) 0,transparent 70%),radial-gradient(36% 46% at 92% 6%,light-dark(#3a63f0,#14246a) 0,transparent 70%),radial-gradient(50% 44% at 70% 92%,light-dark(#122a8c,#0b1650) 0,transparent 72%),radial-gradient(44% 50% at 16% 94%,light-dark(#0f2272,#081040) 0,transparent 72%),linear-gradient(160deg,light-dark(#2a4fe0,#0a1338),light-dark(#0e1d63,#04081c))}
 h1,h2,h3,p{margin:0}
 a{color:inherit}
 button{font:inherit;color:inherit}
@@ -24,12 +26,12 @@ button{font:inherit;color:inherit}
 .scroll{overflow-x:auto}
 
 /* Glass surface and the app shell */
-.glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(150%);backdrop-filter:blur(22px) saturate(150%);border:1px solid var(--edge);border-radius:var(--r);box-shadow:var(--sh)}
+.glass{background:var(--glass);border:1px solid var(--edge);border-radius:var(--r);box-shadow:var(--sh)}
 .card{transition:box-shadow .25s ease}
 .card:hover{box-shadow:0 18px 40px rgba(15,30,90,.18)}
 .app{display:grid;grid-template-columns:250px minmax(0,1fr);gap:18px;padding:18px max(16px,2vw);max-width:1480px;margin:0 auto;align-items:start}
 /* The work panel: one big pale glass sheet the cards sit on */
-main{min-height:calc(100vh - 36px);padding:22px clamp(14px,2vw,26px) 28px;border-radius:28px;background:var(--panel);-webkit-backdrop-filter:blur(28px) saturate(140%);backdrop-filter:blur(28px) saturate(140%);border:1px solid light-dark(rgba(255,255,255,.7),rgba(255,255,255,.08));box-shadow:0 30px 80px rgba(4,10,45,.35)}
+main{min-height:calc(100vh - 36px);padding:22px clamp(14px,2vw,26px) 28px;border-radius:28px;background:var(--panel);border:1px solid light-dark(rgba(255,255,255,.7),rgba(255,255,255,.08));box-shadow:0 30px 80px rgba(4,10,45,.35)}
 .splash{min-height:100vh;display:grid;place-items:center}
 .splash .logo{animation:pulse 1.2s ease-in-out infinite alternate}
 @keyframes pulse{to{opacity:.4}}
@@ -443,7 +445,7 @@ h1 .nm{color:var(--wine)}
 /* Quick actions: a row of small glass tiles under the greeting; on narrow screens it scrolls sideways */
 .qa{margin:-4px 0 18px}
 .qa ul{list-style:none;margin:0;padding:2px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.qab{display:flex;flex-direction:column;align-items:flex-start;gap:10px;width:100%;height:100%;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--edge);background:var(--glass);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:var(--sh);text-align:left;cursor:pointer;color:var(--ink)}
+.qab{display:flex;flex-direction:column;align-items:flex-start;gap:10px;width:100%;height:100%;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--edge);background:var(--glass);box-shadow:var(--sh);text-align:left;cursor:pointer;color:var(--ink)}
 .qab:hover{background:var(--glass2)}
 .qab .si{width:36px;height:36px;border-radius:11px;flex:none}
 .qab .i{width:18px;height:18px}
@@ -591,3 +593,4 @@ img.av{object-fit:cover;background:var(--tint);display:block}
   .accf li>:nth-child(4){grid-area:a}
   .accf li>:nth-child(5){grid-area:x}
 }
+.btn.more{display:flex;margin:14px auto 4px}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Plus, Search, ArrowLeftRight, FileText, Zap, FileUp } from 'lucide-react';
 import { KaspiImportModal } from '../components/KaspiImport.jsx';
 import { Reveal } from '../motion.jsx';
@@ -24,19 +24,24 @@ export function TxRow({ tx, onOpen, showDate }) {
 }
 
 const KINDS = [['all', 'Все'], ['expense', 'Расходы'], ['income', 'Доходы']];
+// A year holds well over a thousand operations: draw them in portions, so the screen stays quick.
+const STEP = 150;
 
 export default function Transactions({ ctx }) {
   const { db, openTx, period, setPeriod } = ctx;
   const [kind, setKind] = useState('all');
   const [query, setQuery] = useState('');
   const [importing, setImporting] = useState(false);
+  const [shown, setShown] = useState(STEP);
+  // Typing stays instant; the list catches up a moment later.
+  const q = useDeferredValue(query.trim().toLowerCase());
+  useEffect(() => setShown(STEP), [period, kind, q]);
 
   const inRange = useMemo(() => db.transactions.filter((t) => inPeriod(t.date, period)), [db.transactions, period]);
   const income = inRange.reduce((a, t) => (t.kind === 'income' ? a + t.amount : a), 0);
   const expense = inRange.reduce((a, t) => (t.kind === 'expense' ? a + t.amount : a), 0);
 
   const days = useMemo(() => {
-    const q = query.trim().toLowerCase();
     const list = inRange
       .filter((t) => (kind === 'all' || t.kind === kind) && `${t.category} ${t.note}`.toLowerCase().includes(q))
       .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
@@ -46,9 +51,18 @@ export default function Transactions({ ctx }) {
       if (last?.date === t.date) last.items.push(t); else groups.push({ date: t.date, items: [t] });
     }
     return groups;
-  }, [inRange, kind, query]);
+  }, [inRange, kind, q]);
 
   const count = days.reduce((a, d) => a + d.items.length, 0);
+  // Whole days up to the portion size; the day that crosses it is shown whole.
+  const visible = [];
+  let drawn = 0;
+  for (const d of days) {
+    if (drawn >= shown) break;
+    visible.push(d);
+    drawn += d.items.length;
+  }
+  const rest = count - drawn;
   const net = income - expense;
   const label = periodLabel(period);
   // An older year is named, so a long period reads without guessing.
@@ -96,7 +110,7 @@ export default function Transactions({ ctx }) {
       </Reveal>
 
       <Reveal className="pn glass">
-        {days.map((d) => {
+        {visible.map((d) => {
           const total = d.items.reduce((a, t) => a + (t.kind === 'income' ? t.amount : -t.amount), 0);
           return (
             <div className="day-g" key={d.date}>
@@ -109,6 +123,11 @@ export default function Transactions({ ctx }) {
             </div>
           );
         })}
+        {rest > 0 && (
+          <button type="button" className="btn more" onClick={() => setShown((n) => n + STEP * 2)}>
+            Показать ещё {Math.min(rest, STEP * 2)} из {rest}
+          </button>
+        )}
         {!count && (inRange.length
           ? <p className="none">Ничего не нашлось. Измените фильтр или запрос.</p>
           : <Empty icon={ArrowLeftRight} title={`${label}: операций нет`} text="Выберите другой период, загрузите выписку Kaspi или запишите операцию." action={<button type="button" className="btn pri" onClick={() => openTx({ kind: 'expense' })}>Записать расход</button>} />)}

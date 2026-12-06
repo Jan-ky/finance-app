@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { supabase } from './lib/supabase.js';
 import { useData } from './lib/store.js';
@@ -15,14 +15,16 @@ import { Confirm, Toast } from './components/ui.jsx';
 import { TxModal, TaskModal, EventModal } from './components/forms.jsx';
 import { SmartModal } from './components/SmartEntry.jsx';
 import Overview from './views/Overview.jsx';
-import Transactions from './views/Transactions.jsx';
-import Analytics from './views/Analytics.jsx';
-import Invoices from './views/Invoices.jsx';
-import Goals from './views/Goals.jsx';
-import Budgets from './views/Budgets.jsx';
-import Tasks from './views/Tasks.jsx';
-import Schedule from './views/Schedule.jsx';
-import Settings from './views/Settings.jsx';
+
+// The home screen comes with the app; the others load the first time they are opened.
+const Transactions = lazy(() => import('./views/Transactions.jsx'));
+const Analytics = lazy(() => import('./views/Analytics.jsx'));
+const Invoices = lazy(() => import('./views/Invoices.jsx'));
+const Goals = lazy(() => import('./views/Goals.jsx'));
+const Budgets = lazy(() => import('./views/Budgets.jsx'));
+const Tasks = lazy(() => import('./views/Tasks.jsx'));
+const Schedule = lazy(() => import('./views/Schedule.jsx'));
+const Settings = lazy(() => import('./views/Settings.jsx'));
 
 const ITEMS = NAV.flatMap((g) => g.items);
 const IDS = ITEMS.map((i) => i.id);
@@ -139,7 +141,9 @@ function Shell({ user }) {
             {db.status === 'ready' && (
               <AnimatePresence mode="wait">
                 <motion.section key={route} aria-label={label} variants={page} initial="hidden" animate="show" exit="exit">
-                  <View ctx={ctx} />
+                  <Suspense fallback={<div className="loading" aria-busy="true">Открываю…</div>}>
+                    <View ctx={ctx} />
+                  </Suspense>
                 </motion.section>
               </AnimatePresence>
             )}

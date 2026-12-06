@@ -37,6 +37,13 @@ async function signedAvatar(path) {
   return error ? '' : data.signedUrl;
 }
 
+// Same rows in the same order, field by field.
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  const sorted = [...a].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  return sorted.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
+}
+
 // The server hands out at most 1000 rows per request; a year of bank statements is more, so read page by page.
 const PAGE = 1000;
 async function selectAll(table) {
@@ -103,7 +110,10 @@ export function useData(user) {
     const pull = async () => {
       if (document.visibilityState !== 'visible') return;
       const { data: rows, error: err } = await selectAll('transactions');
-      if (!err && rows) setData((d) => ({ ...d, transactions: rows.map((r) => clean('transactions', r)) }));
+      if (err || !rows) return;
+      const next = rows.map((r) => clean('transactions', r));
+      // Nothing new: keep the same list, so the screen is not redrawn and its numbers do not re-animate.
+      setData((d) => (same(d.transactions, next) ? d : { ...d, transactions: next }));
     };
     const id = setInterval(pull, 60_000);
     document.addEventListener('visibilitychange', pull);
