@@ -1,0 +1,10 @@
+node_modules
+dist
+.vercel
+.env*.local
+
+.vercel
+scratch_*.mjs
+*.pdf
+.env
+.env.*
