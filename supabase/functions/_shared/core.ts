@@ -31,14 +31,15 @@ async function history(sb: SupabaseClient, userId: string) {
 // Text goes through the free rules first; Gemini is asked only when they are not enough, or for photos and voice.
 export async function understand(
   sb: SupabaseClient, userId: string, input: { text?: string; media?: Media }, key: string,
+  base = today(), // the day the person wrote it: «вчера» and a bare date count from here
 ): Promise<Draft | null> {
   const past = await history(sb, userId);
   const text = (input.text || '').trim();
-  const t = today();
+  const t = base;
 
   let rules: Draft | null = null;
   if (text && !input.media) {
-    rules = parseEntry(text, past) as Draft | null;
+    rules = parseEntry(text, past, t) as Draft | null;
     if (!key || (rules?.amount && (rules.category || rules.seller))) return rules;
   }
   if (!key) return rules;

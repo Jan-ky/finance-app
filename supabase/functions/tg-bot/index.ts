@@ -3,7 +3,7 @@ import { encodeBase64 } from 'jsr:@std/encoding@1/base64';
 import { admin, understand, geminiKey, webhookSecret, Draft } from '../_shared/core.ts';
 import { AiError } from '../_shared/gemini.ts';
 import { CATEGORIES } from '../_shared/categories.js';
-import { today, tg } from '../_shared/format.js';
+import { today, tg, dayOf } from '../_shared/format.js';
 import { catKey } from '../_shared/budget.js';
 
 const BOT = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
@@ -24,6 +24,7 @@ const HELP = [
   'Примеры:',
   '• кофе 1500',
   '• вчера такси 2400',
+  '• 5 декабря обед 3000 или 05.12 обед 3000 — за другой день',
   '• зарплата 350 тыс',
   '• перешлите SMS или push банка: «Покупка: 330 ₸ IP … Доступно: …»',
   '• фото чека или скриншот, голосовое сообщение — нужен ваш ключ Gemini (Настройки в приложении)',
@@ -109,9 +110,12 @@ async function onMessage(msg: any) {
   if (media?.size && media.size > 15 * 1024 * 1024) return say(chatId, 'Файл больше 15 МБ — пришлите поменьше.');
 
   api('sendChatAction', { chat_id: chatId, action: 'typing' });
+  // The day of the message, not of its processing; for a forward, the day the original was sent (the bank's push).
+  const sent = msg.forward_origin?.date || msg.forward_date || msg.date;
+  const base = sent ? dayOf(sent) : today();
   let d: Draft | null;
   try {
-    d = await understand(sb, userId, { text, media: media ? await download(media.id, media.mime) : undefined }, key);
+    d = await understand(sb, userId, { text, media: media ? await download(media.id, media.mime) : undefined }, key, base);
   } catch (e) {
     if (e instanceof AiError) return say(chatId, e.message);
     throw e;

@@ -54,7 +54,7 @@ const blank = (s, re) => s.replace(re, (m) => ' '.repeat(m.length));
 
 function findAmount(text) {
   // Dates and times look like numbers; hide them first.
-  let s = blank(text, /\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g);
+  let s = hideDates(text);
   s = blank(s, /\b\d{1,2}:\d{2}(:\d{2})?\b/g);
   s = blank(s, /[*•]\s?\d{2,6}/g); // card endings like *1234
 
@@ -81,25 +81,57 @@ function findAmount(text) {
   return found.reduce((best, f) => (f.score > best.score ? f : best));
 }
 
-function findDate(text) {
-  const t = today();
-  if (/(^|[^а-яё])позавчера/i.test(text)) return addDays(t, -2);
-  if (/(^|[^а-яё])вчера/i.test(text)) return addDays(t, -1);
+// Dates written without a year: «05.12», «5/12», «5 декабря», «5 дек».
+const SHORT_DATE = /(^|[^\d.,])(\d{1,2})[./](\d{2})(?![\d.,])(?!\s?(?:₸|тг|тенге|kzt))/gi;
+const WORD_DATE = /(^|[^\d])(\d{1,2})\s+(январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|августа?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]|янв|фев|мар|апр|авг|сент?|окт|ноя|дек)\.?(?![а-яё])/gi;
+const MONTH = ['янв', 'фев', 'мар', 'апр', 'ма', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const monthOfWord = (w) => MONTH.findIndex((k) => w.toLowerCase().startsWith(k)) + 1;
+const two = (n) => String(n).padStart(2, '0');
+
+// The latest such day not after `base`: «28.12» written in January is last December.
+function withYear(day, month, base) {
+  if (!(month >= 1 && month <= 12 && day >= 1 && day <= 31)) return null;
+  const y = Number(base.slice(0, 4));
+  let s = `${y}-${two(month)}-${two(day)}`;
+  if (s > base) s = `${y - 1}-${two(month)}-${two(day)}`;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : null;
+}
+
+// Every written date replaced by spaces, so it is not taken for a sum or kept in the comment.
+function hideDates(text) {
+  let s = blank(text, /\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g);
+  s = s.replace(WORD_DATE, (m, pre) => pre + ' '.repeat(m.length - pre.length));
+  return s.replace(SHORT_DATE, (m, pre, d, mo) => (withYear(Number(d), Number(mo), '9999-12-31') ? pre + ' '.repeat(m.length - pre.length) : m));
+}
+
+// `base` is the day the entry was made: today in the app, the message's day in the bot.
+function findDate(text, base) {
+  if (/(^|[^а-яё])позавчера/i.test(text)) return addDays(base, -2);
+  if (/(^|[^а-яё])вчера/i.test(text)) return addDays(base, -1);
   const m = text.match(/\b(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})\b/);
   if (m) {
     const y = m[3].length === 2 ? `20${m[3]}` : m[3];
     const iso = `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     const d = new Date(iso);
-    if (!Number.isNaN(d.getTime()) && iso <= t) return iso;
+    if (!Number.isNaN(d.getTime()) && iso <= base) return iso;
   }
-  return t;
+  for (const w of text.matchAll(WORD_DATE)) {
+    const iso = withYear(Number(w[2]), monthOfWord(w[3]), base);
+    if (iso) return iso;
+  }
+  for (const w of text.matchAll(SHORT_DATE)) {
+    const iso = withYear(Number(w[2]), Number(w[3]), base);
+    if (iso) return iso;
+  }
+  return base;
 }
 
 function findNote(text, amount) {
   let s = amount ? text.slice(0, amount.start) + ' '.repeat(amount.end - amount.start) + text.slice(amount.end) : text;
   // The balance clause and the rest of its line say nothing about the purchase.
   s = s.replace(/(доступно|баланс|остаток|available|balance)\s*:?[^\n]*/gi, ' ');
-  s = s.replace(/\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g, ' ').replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ');
+  s = hideDates(s).replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ');
   s = s.replace(new RegExp(`(^|\\s)${CUR}(?=\\s|$|[.,])`, 'gi'), ' ');
   NOISE.forEach((re) => { s = s.replace(re, ' '); });
   s = s.replace(/\s+/g, ' ').replace(/^[\s:;,.—–-]+|[\s:;,—–-]+$/g, '').trim();
@@ -121,13 +153,13 @@ export function remembered(note, kind, transactions) {
 // «IP …», «ИП …», «ТОО …»: a registered seller's name, which says nothing about what it sells.
 export const isSellerName = (note) => /^(ip|ип|too|тоо|llp|ооо|чп)[\s.]/i.test(note.trim());
 
-export function parseEntry(text, transactions = []) {
+export function parseEntry(text, transactions = [], base = today()) {
   const raw = String(text || '').trim();
   if (!raw) return null;
   const amount = findAmount(raw);
   const kind = INCOME.test(raw) ? 'income' : 'expense';
   const note = findNote(raw, amount);
-  const date = findDate(raw);
+  const date = findDate(raw, base);
 
   let category = remembered(note, kind, transactions);
   let source = category ? 'memory' : '';
