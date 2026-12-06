@@ -593,4 +593,5 @@ img.av{object-fit:cover;background:var(--tint);display:block}
   .accf li>:nth-child(4){grid-area:a}
   .accf li>:nth-child(5){grid-area:x}
 }
+.net{margin:0 0 14px;padding:10px 14px;border-radius:12px;background:var(--tint);color:var(--ink);font-size:14px;font-weight:600}.net.off{display:none}
 .btn.more{display:flex;margin:14px auto 4px}

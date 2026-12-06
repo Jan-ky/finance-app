@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
 
 // All of one person's data is small, so it is loaded once after sign-in and kept in memory;
 // every change is written to Supabase first and applied here only when the write succeeds.
+// Without internet a single record or deletion is applied here at once and queued on the device
+// (the outbox); the queue goes to Supabase, in order, as soon as the connection is back.
+// A copy of everything is kept on the device too, so the app opens with no connection.
 const TABLES = ['transactions', 'invoices', 'tasks', 'events', 'goals', 'budgets', 'accounts'];
 const EMPTY = { transactions: [], invoices: [], tasks: [], events: [], goals: [], budgets: [], accounts: [] };
 
@@ -56,6 +59,31 @@ async function selectAll(table) {
   }
 }
 
+const NET = /Failed to fetch|NetworkError|network|Load failed|fetch failed|ERR_INTERNET/i;
+const isNetwork = (error) => !navigator.onLine || NET.test(error?.message || String(error));
+
+const snapKey = (uid) => `fin-snap-${uid}`;
+const outKey = (uid) => `fin-out-${uid}`;
+function readJson(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked: keep working in memory */ }
+}
+
+// Queued changes laid over rows read from the server, so a refresh never hides what is still waiting.
+function applyOps(data, ops) {
+  if (!ops.length) return data;
+  const out = { ...data };
+  for (const o of ops) {
+    const rows = out[o.table];
+    if (o.op === 'insert') out[o.table] = rows.some((r) => r.id === o.row.id) ? rows : [...rows, clean(o.table, o.row)];
+    if (o.op === 'update') out[o.table] = rows.map((r) => (r.id === o.id ? clean(o.table, { ...r, ...o.fields }) : r));
+    if (o.op === 'delete') out[o.table] = rows.filter((r) => r.id !== o.id);
+  }
+  return out;
+}
+
 function explain(error) {
   const m = error?.message || String(error);
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.';
@@ -70,10 +98,61 @@ export function useData(user) {
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [online, setOnline] = useState(navigator.onLine);
+  const [pending, setPending] = useState(() => readJson(outKey(user.id), []).length);
+  const [synced, setSynced] = useState(false);
+  const outbox = useRef(readJson(outKey(user.id), []));
+  const flushing = useRef(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
-  const load = useCallback(async () => {
-    setStatus('loading');
+  const queue = useCallback((change) => {
+    outbox.current = change(outbox.current);
+    writeJson(outKey(user.id), outbox.current);
+    setPending(outbox.current.length);
+  }, [user.id]);
+
+  // Send the queued changes one by one, oldest first. Stops at the first lost connection and keeps the rest.
+  const flush = useCallback(() => {
+    if (flushing.current) return flushing.current;
+    flushing.current = (async () => {
+      let sent = 0;
+      while (outbox.current.length) {
+        const o = outbox.current[0];
+        let res;
+        if (o.op === 'insert') res = await supabase.from(o.table).insert(o.row);
+        if (o.op === 'update') res = await supabase.from(o.table).update(o.fields).eq('id', o.id);
+        if (o.op === 'delete') res = await supabase.from(o.table).delete().eq('id', o.id);
+        const err = res?.error;
+        if (err && isNetwork(err)) { setOnline(false); break; }
+        // Already there (sent before the tab closed) counts as sent; any other refusal is reported and dropped.
+        if (err && !/duplicate key|23505/.test(`${err.code} ${err.message}`)) setError(`Одна запись, сделанная без интернета, не сохранилась: ${err.message}`);
+        queue((q) => q.slice(1));
+        sent += 1;
+      }
+      flushing.current = null;
+      if (sent && !outbox.current.length) { setSynced(true); setTimeout(() => setSynced(false), 4000); }
+      return sent;
+    })();
+    return flushing.current;
+  }, [queue]);
+
+  // From the copy on the device: used when the server cannot be reached.
+  const fromDevice = useCallback(() => {
+    const snap = readJson(snapKey(user.id), null);
+    if (!snap) return false;
+    setProfile(snap.profile);
+    setData(applyOps({ ...EMPTY, ...snap.data }, outbox.current));
+    setOnline(false);
+    setStatus('ready');
+    return true;
+  }, [user.id]);
+
+  const load = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setStatus('loading');
+    if (!navigator.onLine && fromDevice()) return;
     try {
+      if (outbox.current.length) await flush();
       const results = await Promise.all([
         supabase.from('profiles').select('*').maybeSingle(),
         ...TABLES.map((t) => selectAll(t)),
@@ -93,24 +172,52 @@ export function useData(user) {
       const next = {};
       TABLES.forEach((t, k) => { next[t] = results[k + 1].data.map((row) => clean(t, row)); });
       setProfile(prof);
-      setData(next);
-      setAvatarUrl(await signedAvatar(prof.avatar_path));
+      setData(applyOps(next, outbox.current));
+      setOnline(true);
       setStatus('ready');
+      setAvatarUrl(await signedAvatar(prof.avatar_path));
     } catch (e) {
-      setError(explain(e).replace('Не удалось сохранить', 'Не удалось загрузить данные'));
+      if (quiet) return;
+      if (isNetwork(e) && fromDevice()) return;
+      setError(isNetwork(e) && !navigator.onLine
+        ? 'Нет интернета, а на этом устройстве ещё нет сохранённой копии. Откройте приложение один раз с интернетом — дальше оно будет работать и без него.'
+        : explain(e).replace('Не удалось сохранить', 'Не удалось загрузить данные'));
       setStatus('failed');
     }
-  }, [user.id, user.email]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user.id, user.email, flush, fromDevice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load(); }, [load]);
+
+  // Keep the copy on the device up to date, a moment after the last change.
+  useEffect(() => {
+    if (status !== 'ready' || !profile) return undefined;
+    const t = setTimeout(() => writeJson(snapKey(user.id), { profile, data }), 800);
+    return () => clearTimeout(t);
+  }, [status, profile, data, user.id]);
+
+  // The connection is back: send what was recorded without it, then re-read everything quietly.
+  useEffect(() => {
+    const up = async () => {
+      setOnline(true);
+      await flush();
+      if (!outbox.current.length) load({ quiet: true });
+    };
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, [flush, load]);
 
   // Operations also arrive from outside the app (Telegram bot, auto-record from the phone):
   // re-read them quietly when the person comes back to the tab, and once a minute while it is open.
   useEffect(() => {
     const pull = async () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      // Something recorded without internet is still waiting: send it first.
+      if (outbox.current.length) { await flush(); if (outbox.current.length) return; }
       const { data: rows, error: err } = await selectAll('transactions');
       if (err || !rows) return;
+      setOnline(true);
       const next = rows.map((r) => clean('transactions', r));
       // Nothing new: keep the same list, so the screen is not redrawn and its numbers do not re-animate.
       setData((d) => (same(d.transactions, next) ? d : { ...d, transactions: next }));
@@ -118,15 +225,18 @@ export function useData(user) {
     const id = setInterval(pull, 60_000);
     document.addEventListener('visibilitychange', pull);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', pull); };
-  }, []);
+  }, [flush]);
 
   // Insert when the row has no id, update otherwise. Returns the saved row, or null on failure.
   const save = useCallback(async (table, row) => {
     const { id, user_id: _u, created_at: _c, ...fields } = row;
+    const later = () => saveLater(table, id, fields);
+    if (!navigator.onLine || outbox.current.length) return later();
     const q = id
       ? supabase.from(table).update(fields).eq('id', id).select().single()
       : supabase.from(table).insert(fields).select().single();
     const { data: saved, error: err } = await q;
+    if (err && isNetwork(err)) { setOnline(false); return later(); }
     if (err) { setError(explain(err)); return null; }
     const out = clean(table, saved);
     setData((d) => ({
@@ -134,7 +244,24 @@ export function useData(user) {
       [table]: id ? d[table].map((r) => (r.id === id ? out : r)) : [...d[table], out],
     }));
     return out;
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Without internet: apply the change here at once and queue it. A new row gets its id on the device.
+  const saveLater = (table, id, fields) => {
+    if (id) {
+      const waitingInsert = outbox.current.some((o) => o.op === 'insert' && o.row.id === id);
+      queue((q) => (waitingInsert
+        ? q.map((o) => (o.op === 'insert' && o.row.id === id ? { ...o, row: { ...o.row, ...fields } } : o))
+        : [...q, { op: 'update', table, id, fields }]));
+      const out = clean(table, { ...dataRef.current[table].find((r) => r.id === id), ...fields, id });
+      setData((d) => ({ ...d, [table]: d[table].map((r) => (r.id === id ? out : r)) }));
+      return out;
+    }
+    const out = clean(table, { ...fields, id: crypto.randomUUID(), user_id: user.id, created_at: new Date().toISOString() });
+    queue((q) => [...q, { op: 'insert', table, row: out }]);
+    setData((d) => ({ ...d, [table]: [...d[table], out] }));
+    return out;
+  };
 
   // Many new rows in one request (a bank statement). Returns how many were saved, or 0 on failure.
   const saveMany = useCallback(async (table, rows) => {
@@ -163,8 +290,12 @@ export function useData(user) {
   }, []);
 
   const remove = useCallback(async (table, id) => {
-    const { error: err } = await supabase.from(table).delete().eq('id', id);
-    if (err) { setError(explain(err)); return false; }
+    if (!navigator.onLine || outbox.current.length) {
+      queueDelete(table, id);
+    } else {
+      const { error: err } = await supabase.from(table).delete().eq('id', id);
+      if (err && isNetwork(err)) { setOnline(false); queueDelete(table, id); } else if (err) { setError(explain(err)); return false; }
+    }
     setData((d) => ({
       ...d,
       [table]: d[table].filter((r) => r.id !== id),
@@ -172,7 +303,14 @@ export function useData(user) {
       ...(table === 'invoices' ? { transactions: d.transactions.map((t) => (t.invoice_id === id ? { ...t, invoice_id: null } : t)) } : {}),
     }));
     return true;
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A row made without internet and deleted before it was sent simply leaves the queue.
+  const queueDelete = (table, id) => queue((q) => {
+    const fresh = q.some((o) => o.op === 'insert' && o.row.id === id);
+    const rest = q.filter((o) => !((o.op === 'insert' && o.row.id === id) || (o.op === 'update' && o.id === id)));
+    return fresh ? rest : [...rest, { op: 'delete', table, id }];
+  });
 
   const saveProfile = useCallback(async (patch) => {
     const { data: saved, error: err } = await supabase
@@ -218,5 +356,5 @@ export function useData(user) {
     return true;
   }, [profile, saveProfile]);
 
-  return { ...data, profile, avatarUrl, status, error, setError, reload: load, save, saveMany, remove, removeMany, updateMany, saveProfile, refreshProfile, setAvatar, removeAvatar };
+  return { ...data, profile, avatarUrl, status, error, setError, online, pending, synced, reload: load, save, saveMany, remove, removeMany, updateMany, saveProfile, refreshProfile, setAvatar, removeAvatar };
 }

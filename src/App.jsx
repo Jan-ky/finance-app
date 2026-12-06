@@ -16,15 +16,25 @@ import { TxModal, TaskModal, EventModal } from './components/forms.jsx';
 import { SmartModal } from './components/SmartEntry.jsx';
 import Overview from './views/Overview.jsx';
 
-// The home screen comes with the app; the others load the first time they are opened.
-const Transactions = lazy(() => import('./views/Transactions.jsx'));
-const Analytics = lazy(() => import('./views/Analytics.jsx'));
-const Invoices = lazy(() => import('./views/Invoices.jsx'));
-const Goals = lazy(() => import('./views/Goals.jsx'));
-const Budgets = lazy(() => import('./views/Budgets.jsx'));
-const Tasks = lazy(() => import('./views/Tasks.jsx'));
-const Schedule = lazy(() => import('./views/Schedule.jsx'));
-const Settings = lazy(() => import('./views/Settings.jsx'));
+// The home screen comes with the app; the others load the first time they are opened,
+// and all of them in the background soon after, so they open without internet too.
+const LOADERS = [
+  () => import('./views/Transactions.jsx'), () => import('./views/Analytics.jsx'), () => import('./views/Invoices.jsx'),
+  () => import('./views/Goals.jsx'), () => import('./views/Budgets.jsx'), () => import('./views/Tasks.jsx'),
+  () => import('./views/Schedule.jsx'), () => import('./views/Settings.jsx'),
+];
+const [Transactions, Analytics, Invoices, Goals, Budgets, Tasks, Schedule, Settings] = LOADERS.map((f) => lazy(f));
+
+// Who was signed in last, so the app still opens without internet when the sign-in cannot be refreshed.
+const LAST_USER = 'fin-user';
+function remember(s) {
+  if (s) localStorage.setItem(LAST_USER, JSON.stringify({ user: { id: s.user.id, email: s.user.email } }));
+  return s;
+}
+function lastUser() {
+  if (navigator.onLine) return null;
+  try { return JSON.parse(localStorage.getItem(LAST_USER)); } catch { return null; }
+}
 
 const ITEMS = NAV.flatMap((g) => g.items);
 const IDS = ITEMS.map((i) => i.id);
@@ -35,9 +45,10 @@ export default function App() {
   const [recovery, setRecovery] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    supabase.auth.getSession().then(({ data }) => setSession(remember(data.session) || lastUser()));
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
-      setSession(s);
+      if (event === 'SIGNED_OUT') localStorage.removeItem(LAST_USER);
+      setSession(remember(s) || (event === 'SIGNED_OUT' ? null : lastUser()));
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
     });
     return () => data.subscription.unsubscribe();
@@ -85,6 +96,12 @@ function Shell({ user }) {
 
   const categories = useMemo(() => usedCategories(db.transactions), [db.transactions]);
 
+  useEffect(() => {
+    if (db.status !== 'ready' || !navigator.onLine) return undefined;
+    const t = setTimeout(() => LOADERS.forEach((f) => f().catch(() => {})), 2500);
+    return () => clearTimeout(t);
+  }, [db.status]);
+
   const askDelete = (table, row) => setDel([table, row]);
   const confirmDelete = async () => {
     const [table, row] = del;
@@ -128,6 +145,7 @@ function Shell({ user }) {
         <div className="mcol">
           <Topbar ctx={ctx} profile={db.profile || { name: '', role: '' }} email={user.email} />
           <main>
+            {db.status === 'ready' && <NetLine db={db} />}
             {db.status === 'loading' && <div className="loading" aria-busy="true">Загружаю ваши данные…</div>}
             {db.status === 'failed' && (
               <div className="loading">
@@ -165,4 +183,15 @@ function Shell({ user }) {
       <Toast text={db.status === 'ready' ? db.error : ''} onClose={() => db.setError('')} />
     </MotionConfig>
   );
+}
+
+// Without internet: what happens to new records. Back online: that they were sent.
+function NetLine({ db }) {
+  const n = db.pending;
+  const waiting = n ? ` Ждут отправки: ${n}.` : '';
+  let text = '';
+  if (!db.online) text = `Нет интернета. Записи сохраняются на этом устройстве и отправятся сами, когда связь вернётся.${waiting}`;
+  else if (n) text = `Отправляю записи, сделанные без интернета: ${n}…`;
+  else if (db.synced) text = 'Записи, сделанные без интернета, отправлены.';
+  return <p className={`net${text ? '' : ' off'}`} role="status">{text}</p>;
 }
